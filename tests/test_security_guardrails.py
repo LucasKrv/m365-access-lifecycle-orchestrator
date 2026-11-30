@@ -177,3 +177,35 @@ async def test_dry_run_mode_does_not_call_graph_mutations() -> None:
     assert unblock_res.success is True
     assert unblock_res.dry_run is True
     assert called_urls == []
+
+
+@pytest.mark.asyncio
+async def test_graph_client_retries_on_429_and_503() -> None:
+    settings = _make_live_settings()
+    patch_attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal patch_attempts
+        if "oauth2/v2.0/token" in str(request.url):
+            return httpx.Response(200, json={"access_token": "mock-token", "expires_in": 3600})
+        if request.method == "PATCH":
+            patch_attempts += 1
+            if patch_attempts == 1:
+                return httpx.Response(429, headers={"Retry-After": "0"})
+            if patch_attempts == 2:
+                return httpx.Response(503)
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as http_client:
+        graph = GraphClient(
+            settings,
+            http_client=http_client,
+            max_retries=3,
+            backoff_base_seconds=0.01,
+        )
+        res = await graph.enable_user("maria.silva@contoso.com")
+
+    assert res.success is True
+    assert patch_attempts == 3

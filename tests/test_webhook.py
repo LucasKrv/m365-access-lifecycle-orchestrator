@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from app.config import Settings
@@ -26,7 +27,7 @@ def test_settings(tmp_path: Path) -> Settings:
     )
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def async_client(test_settings: Settings):
     app = create_app(settings_provider=lambda: test_settings)
     async with app.router.lifespan_context(app):
@@ -187,3 +188,45 @@ async def test_webhook_executes_block_immediately_when_start_within_margin(
     assert body["status"] == "processed"
     assert body["block_mode"] == "immediate"
     assert body["unblock_scheduled_for"] is not None
+
+
+@pytest.mark.asyncio
+async def test_root_redirects_to_docs(async_client: AsyncClient) -> None:
+    resp = await async_client.get("/", follow_redirects=False)
+    assert resp.status_code in (302, 307)
+    assert resp.headers["location"] == "/docs"
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_job_endpoint(async_client: AsyncClient) -> None:
+    payload = _build_payload(
+        ticket_id=3001,
+        start_date="10/12/2099",
+        end_date="20/12/2099",
+    )
+    await async_client.post(
+        "/webhooks/movidesk/access-schedule",
+        json=payload,
+        headers={"X-Webhook-Token": "super-secret-test-token"},
+    )
+
+    job_id = "block_3001_colaborador.teste@contoso.com"
+
+    # Must reject unauthenticated DELETE
+    unauth = await async_client.delete(f"/jobs/{job_id}")
+    assert unauth.status_code == 401
+
+    # Authenticated DELETE succeeds
+    deleted = await async_client.delete(
+        f"/jobs/{job_id}",
+        headers={"X-Webhook-Token": "super-secret-test-token"},
+    )
+    assert deleted.status_code == 200
+    assert deleted.json()["status"] == "cancelled"
+
+    # Second DELETE returns 404
+    not_found = await async_client.delete(
+        f"/jobs/{job_id}",
+        headers={"X-Webhook-Token": "super-secret-test-token"},
+    )
+    assert not_found.status_code == 404

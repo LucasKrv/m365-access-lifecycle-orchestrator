@@ -7,9 +7,11 @@ from datetime import datetime, timedelta
 from typing import AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import RedirectResponse
 
 from app import __version__
 from app.config import Settings, get_settings
+from app.logging_config import configure_json_logging
 from app.movidesk_client import MoviDeskClient
 from app.scheduler import AccessLifecycleScheduler, execute_block_job
 from app.schemas import (
@@ -20,10 +22,7 @@ from app.schemas import (
 )
 from app.teams_client import TeamsClient
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-)
+configure_json_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -31,7 +30,7 @@ def _create_lifespan(settings_provider=get_settings):
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         settings = settings_provider()
-        logging.getLogger().setLevel(settings.log_level.upper())
+        configure_json_logging(settings.log_level)
         scheduler = AccessLifecycleScheduler(settings)
         scheduler.start()
         app.state.scheduler = scheduler
@@ -72,6 +71,11 @@ def create_app(settings_provider=get_settings) -> FastAPI:
                 detail="Invalid or missing X-Webhook-Token header.",
             )
 
+    @application.get("/", include_in_schema=False)
+    async def root_redirect() -> RedirectResponse:
+        """Redirect root URL to interactive Swagger documentation."""
+        return RedirectResponse(url="/docs")
+
     @application.get("/health", tags=["Health"])
     async def health_check(settings: Settings = Depends(_get_settings)) -> dict:
         """Liveness and readiness probe endpoint."""
@@ -90,6 +94,21 @@ def create_app(settings_provider=get_settings) -> FastAPI:
         """List all persisted access lifecycle jobs in SQLite."""
         scheduler: AccessLifecycleScheduler = application.state.scheduler
         return scheduler.list_jobs()
+
+    @application.delete(
+        "/jobs/{job_id}",
+        tags=["Scheduler"],
+        dependencies=[Depends(_verify_webhook_token)],
+    )
+    async def cancel_scheduled_job(job_id: str) -> dict:
+        """Cancel a persisted access lifecycle job by ID (requires X-Webhook-Token)."""
+        scheduler: AccessLifecycleScheduler = application.state.scheduler
+        if not scheduler.cancel_job(job_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Scheduled job '{job_id}' not found.",
+            )
+        return {"status": "cancelled", "job_id": job_id}
 
     @application.post(
         "/webhooks/movidesk/access-schedule",

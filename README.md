@@ -1,5 +1,10 @@
 # M365 Access Lifecycle Orchestrator
 
+[![CI & Security Checks](https://github.com/LucasKrv/m365-access-lifecycle-orchestrator/actions/workflows/ci.yml/badge.svg)](https://github.com/LucasKrv/m365-access-lifecycle-orchestrator/actions/workflows/ci.yml)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)
+![Docker](https://img.shields.io/badge/Docker-ready-2496ED)
+
 Orquestrador de ciclo de vida de identidades (**IAM / SOAR**) em Python que automatiza o bloqueio temporário (férias, licenças, afastamentos ou desligamentos) e a reativação de contas no **Microsoft Entra ID / Microsoft 365** a partir de tickets abertos pelo RH no **MoviDesk**.
 
 O serviço combina **FastAPI**, **APScheduler persistente em SQLite**, **Microsoft Graph API**, **Adaptive Cards no Microsoft Teams** e **trilha de auditoria no MoviDesk**, com controles rigorosos de segurança (**Anti-Lockout**, **Revogação Imediata de Sessões** e **Dry-Run Mode**).

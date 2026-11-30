@@ -202,6 +202,15 @@ class AccessLifecycleScheduler:
         logger.info("Scheduled unblock job %s for %s", job_id, run_at.isoformat())
         return job_id
 
+    def cancel_job(self, job_id: str) -> bool:
+        """Remove a persisted job by ID. Returns True if removed, False if not found."""
+        job = self._scheduler.get_job(job_id)
+        if job is None:
+            return False
+        self._scheduler.remove_job(job_id)
+        logger.info("Cancelled scheduled job %s", job_id)
+        return True
+
     def list_jobs(self) -> list[ScheduledJobInfo]:
         """Return all currently persisted jobs from the job store."""
         jobs_info: list[ScheduledJobInfo] = []

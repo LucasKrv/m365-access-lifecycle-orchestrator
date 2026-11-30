@@ -1,5 +1,6 @@
 """Microsoft Graph API client (App-Only / client_credentials) with anti-lockout guardrails."""
 
+import asyncio
 import logging
 import time
 from urllib.parse import quote
@@ -13,16 +14,58 @@ logger = logging.getLogger(__name__)
 
 GRAPH_BASE_URL = "https://graph.microsoft.com/v1.0"
 DIRECTORY_ROLE_ODATA_TYPE = "#microsoft.graph.directoryRole"
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 class GraphClient:
     """Async Microsoft Graph client for Entra ID user lifecycle operations."""
 
-    def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        http_client: httpx.AsyncClient | None = None,
+        max_retries: int = 3,
+        backoff_base_seconds: float = 0.5,
+    ) -> None:
         self._settings = settings
         self._http_client = http_client
+        self._max_retries = max_retries
+        self._backoff_base_seconds = backoff_base_seconds
         self._access_token: str | None = None
         self._token_expires_at: float = 0.0
+
+    async def _request_with_retry(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        **kwargs,
+    ) -> httpx.Response:
+        """Execute an HTTP request with exponential backoff on 429 and 5xx responses."""
+        for attempt in range(self._max_retries + 1):
+            response = await client.request(method, url, timeout=15.0, **kwargs)
+            if response.status_code not in RETRYABLE_STATUS_CODES or attempt == self._max_retries:
+                response.raise_for_status()
+                return response
+
+            retry_after = response.headers.get("Retry-After")
+            delay = (
+                float(retry_after)
+                if retry_after and retry_after.isdigit()
+                else self._backoff_base_seconds * (2**attempt)
+            )
+            logger.warning(
+                "Graph API returned %s for %s %s; retrying in %.2fs (attempt %d/%d).",
+                response.status_code,
+                method,
+                url,
+                delay,
+                attempt + 1,
+                self._max_retries,
+            )
+            await asyncio.sleep(delay)
+
+        raise RuntimeError("Unreachable retry loop state.")
 
     async def _get_token(self, client: httpx.AsyncClient) -> str:
         """Acquire or return cached OAuth2 App-Only token using client_credentials."""
@@ -39,8 +82,7 @@ class GraphClient:
             "scope": "https://graph.microsoft.com/.default",
             "grant_type": "client_credentials",
         }
-        response = await client.post(token_url, data=payload, timeout=15.0)
-        response.raise_for_status()
+        response = await self._request_with_retry(client, "POST", token_url, data=payload)
         data = response.json()
         self._access_token = data["access_token"]
         expires_in = int(data.get("expires_in", 3600))
@@ -84,8 +126,7 @@ class GraphClient:
             roles: list[str] = []
             next_url: str | None = url
             while next_url:
-                resp = await client.get(next_url, headers=headers, timeout=15.0)
-                resp.raise_for_status()
+                resp = await self._request_with_retry(client, "GET", next_url, headers=headers)
                 body = resp.json()
                 for entry in body.get("value", []):
                     if entry.get("@odata.type") == DIRECTORY_ROLE_ODATA_TYPE:
@@ -156,16 +197,14 @@ class GraphClient:
 
         async def _execute(client: httpx.AsyncClient) -> None:
             headers = await self._auth_headers(client)
-            patch_resp = await client.patch(
+            await self._request_with_retry(
+                client,
+                "PATCH",
                 user_url,
                 headers=headers,
                 json={"accountEnabled": False},
-                timeout=15.0,
             )
-            patch_resp.raise_for_status()
-
-            revoke_resp = await client.post(revoke_url, headers=headers, timeout=15.0)
-            revoke_resp.raise_for_status()
+            await self._request_with_retry(client, "POST", revoke_url, headers=headers)
 
         if self._http_client is not None:
             await _execute(self._http_client)
@@ -205,13 +244,13 @@ class GraphClient:
 
         async def _execute(client: httpx.AsyncClient) -> None:
             headers = await self._auth_headers(client)
-            resp = await client.patch(
+            await self._request_with_retry(
+                client,
+                "PATCH",
                 user_url,
                 headers=headers,
                 json={"accountEnabled": True},
-                timeout=15.0,
             )
-            resp.raise_for_status()
 
         if self._http_client is not None:
             await _execute(self._http_client)
