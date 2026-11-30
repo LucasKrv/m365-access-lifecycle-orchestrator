@@ -2,9 +2,10 @@
 
 import hmac
 import logging
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
-from typing import AsyncIterator
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import RedirectResponse
@@ -58,8 +59,8 @@ def create_app(settings_provider=get_settings) -> FastAPI:
         return settings_provider()
 
     def _verify_webhook_token(
-        x_webhook_token: str | None = Header(default=None, alias="X-Webhook-Token"),
-        settings: Settings = Depends(_get_settings),
+        settings: Annotated[Settings, Depends(_get_settings)],
+        x_webhook_token: Annotated[str | None, Header(alias="X-Webhook-Token")] = None,
     ) -> None:
         if not x_webhook_token or not hmac.compare_digest(
             x_webhook_token.encode("utf-8"),
@@ -77,7 +78,7 @@ def create_app(settings_provider=get_settings) -> FastAPI:
         return RedirectResponse(url="/docs")
 
     @application.get("/health", tags=["Health"])
-    async def health_check(settings: Settings = Depends(_get_settings)) -> dict:
+    async def health_check(settings: Annotated[Settings, Depends(_get_settings)]) -> dict:
         """Liveness and readiness probe endpoint."""
         scheduler: AccessLifecycleScheduler = application.state.scheduler
         return {
@@ -118,7 +119,7 @@ def create_app(settings_provider=get_settings) -> FastAPI:
     )
     async def movidesk_access_schedule_webhook(
         payload: MoviDeskWebhookPayload,
-        settings: Settings = Depends(_get_settings),
+        settings: Annotated[Settings, Depends(_get_settings)],
     ) -> WebhookResponse:
         """
         Receive MoviDesk ticket webhook, validate scope, and execute or schedule
