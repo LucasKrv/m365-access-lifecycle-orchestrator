@@ -1,0 +1,30 @@
+{
+  "id": 45892,
+  "protocol": "202612010045",
+  "subject": "Férias - Bloqueio Temporário de Acesso M365",
+  "category": "GESTÃO DE ACESSO",
+  "serviceFirstLevel": "Segurança da Informação",
+  "serviceSecondLevel": "BLOQUEIO DE ACESSO?",
+  "serviceThirdLevel": "Férias / Afastamento Temporário",
+  "status": "Novo",
+  "urgency": "Média",
+  "createdDate": "2026-12-01T14:20:00-03:00",
+  "ownerTeam": "Infraestrutura & SecOps",
+  "customFieldValues": [
+    {
+      "customFieldId": 1001,
+      "customFieldName": "E-mail corporativo",
+      "value": "ana.oliveira@contoso.com"
+    },
+    {
+      "customFieldId": 1002,
+      "customFieldName": "Data de Início do Período",
+      "value": "05/12/2026"
+    },
+    {
+      "customFieldId": 1003,
+      "customFieldName": "Data de Fim do Período",
+      "value": "20/12/2026"
+    }
+  ]
+}
